@@ -1,8 +1,0 @@
-numpy
-pandas
-streamlit
-matplotlib.pyplot
-sklearn.preprocessing import MinMaxScaler
-sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-tensorflow
-tensorflow.keras import layers, models
