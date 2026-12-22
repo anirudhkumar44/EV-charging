@@ -1,34 +1,18 @@
-"""
-EV Charging Demand Prediction - Streamlit App
-Model: LSTM + Attention
-Target: energy_demand_kwh
 
-Run:
-    pip install -r requirements.txt
-    streamlit run app.py
-
-Upload ev_charging_demand_prediction_dataset.csv in the app.
-"""
-
-import io
-import os
-import tempfile
-
-import numpy as np
-import pandas as pd
 import streamlit as st
+import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
+import tensorflow as tf
 
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-
-import tensorflow as tf
 from tensorflow.keras import layers, models
 
+# ==========================================
+# 1. PAGE CONFIGURATION
+# ==========================================
 
-# --------------------------------------------------
-# Page configuration
-# --------------------------------------------------
 st.set_page_config(
     page_title="EV Charging Demand Prediction",
     page_icon="⚡",
@@ -36,7 +20,30 @@ st.set_page_config(
 )
 
 st.title("⚡ EV Charging Demand Prediction")
-st.caption("LSTM + Attention | Predict next-hour electricity demand in kWh")
+st.caption("Deep Learning | LSTM + Attention Model")
+
+# ==========================================
+# 2. GITHUB DATASET
+# ==========================================
+
+# Replace this with your actual GitHub RAW CSV URL
+GITHUB_CSV_URL = "PASTE_YOUR_GITHUB_RAW_CSV_URL_HERE"
+
+@st.cache_data
+def load_dataset():
+    return pd.read_csv(GITHUB_CSV_URL)
+
+try:
+    df = load_dataset()
+    st.success("Dataset successfully loaded from GitHub!")
+except Exception as e:
+    st.error(f"Dataset loading failed: {e}")
+    st.info("Check your GitHub RAW CSV URL.")
+    st.stop()
+
+# ==========================================
+# 3. DATA PREPROCESSING
+# ==========================================
 
 FEATURE_COLUMNS = [
     "hour",
@@ -49,46 +56,18 @@ FEATURE_COLUMNS = [
     "traffic_index",
     "ev_charging_sessions",
     "total_chargers",
-    "available_chargers",
+    "available_chargers"
 ]
+
 TARGET_COLUMN = "energy_demand_kwh"
 LOOKBACK = 24
 
-st.sidebar.header("Project settings")
-epochs = st.sidebar.slider("Training epochs", min_value=5, max_value=100, value=30, step=5)
-batch_size = st.sidebar.selectbox("Batch size", [16, 32, 64], index=1)
-st.sidebar.info("The model uses the previous 24 hourly rows to predict the following hour.")
-
-
-# --------------------------------------------------
-# Dataset upload
-# --------------------------------------------------
-st.subheader("1. Upload dataset")
-uploaded_file = st.file_uploader(
-    "Upload EV charging demand CSV",
-    type=["csv"],
-    help="Expected file: ev_charging_demand_prediction_dataset.csv"
-)
-
-if uploaded_file is None:
-    st.info("Upload your CSV dataset to begin.")
-    st.markdown(
-        "**Required target column:** `energy_demand_kwh`  \n"
-        "**Input columns:** time, calendar, weather, traffic and charger information."
-    )
-    st.stop()
-
-try:
-    df = pd.read_csv(uploaded_file)
-except Exception as exc:
-    st.error(f"Could not read CSV file: {exc}")
-    st.stop()
-
 required_columns = FEATURE_COLUMNS + [TARGET_COLUMN]
-missing_columns = [col for col in required_columns if col not in df.columns]
 
-if missing_columns:
-    st.error("Missing required columns: " + ", ".join(missing_columns))
+missing = [c for c in required_columns if c not in df.columns]
+
+if missing:
+    st.error(f"Missing columns: {missing}")
     st.stop()
 
 if "timestamp" in df.columns:
@@ -98,146 +77,256 @@ if "timestamp" in df.columns:
 df = df.dropna(subset=required_columns).reset_index(drop=True)
 
 if len(df) <= LOOKBACK + 10:
-    st.error(f"Dataset must contain more than {LOOKBACK + 10} valid rows.")
+    st.error("Not enough valid rows for LSTM training.")
     st.stop()
 
-st.success("Dataset loaded and validated.")
-m1, m2, m3 = st.columns(3)
-m1.metric("Rows", f"{len(df):,}")
-m2.metric("Input features", len(FEATURE_COLUMNS))
-m3.metric("Prediction target", TARGET_COLUMN)
+# ==========================================
+# 4. DATASET OVERVIEW
+# ==========================================
 
-with st.expander("Preview dataset"):
-    st.dataframe(df.head(20), use_container_width=True)
+st.header("1. Dataset Overview")
 
-with st.expander("Column information"):
-    descriptions = {
-        "timestamp": "Date and time of the observation",
-        "hour": "Hour of the day",
-        "day_of_week": "Day number (Monday=0)",
-        "month": "Month number",
-        "is_weekend": "Weekend indicator",
-        "is_holiday": "Holiday indicator",
-        "temperature_c": "Temperature in Celsius",
-        "humidity_pct": "Relative humidity percentage",
-        "traffic_index": "Traffic indicator",
-        "ev_charging_sessions": "Number of charging sessions",
-        "total_chargers": "Total chargers at the station",
-        "available_chargers": "Available chargers",
-        "energy_demand_kwh": "Electricity demand in kWh (target)",
-    }
-    info_df = pd.DataFrame({
+c1, c2, c3 = st.columns(3)
+
+c1.metric("Total Rows", len(df))
+c2.metric("Input Features", len(FEATURE_COLUMNS))
+c3.metric("Target", TARGET_COLUMN)
+
+with st.expander("View complete dataset"):
+    st.dataframe(df, use_container_width=True)
+
+with st.expander("Dataset information"):
+    info = pd.DataFrame({
         "Column": df.columns,
-        "Description": [descriptions.get(c, "Additional dataset column") for c in df.columns],
-        "Data type": [str(df[c].dtype) for c in df.columns],
-        "Missing values": [int(df[c].isna().sum()) for c in df.columns],
+        "Data Type": df.dtypes.astype(str).values,
+        "Missing Values": df.isnull().sum().values
     })
-    st.dataframe(info_df, use_container_width=True)
+    st.dataframe(info, use_container_width=True)
 
+# ==========================================
+# 5. DATA VISUALIZATION
+# ==========================================
 
-# --------------------------------------------------
-# Exploratory data analysis
-# --------------------------------------------------
-st.subheader("2. Explore the data")
-tab1, tab2, tab3 = st.tabs(["Demand trend", "Demand distribution", "Feature correlation"])
+st.header("2. Exploratory Data Analysis")
+
+tab1, tab2, tab3 = st.tabs([
+    "Demand Trend",
+    "Demand Distribution",
+    "Feature Correlation"
+])
 
 with tab1:
     fig, ax = plt.subplots(figsize=(12, 4))
-    x_axis = df["timestamp"] if "timestamp" in df.columns else np.arange(len(df))
-    ax.plot(x_axis, df[TARGET_COLUMN], linewidth=0.8)
-    ax.set_title("Hourly EV Charging Energy Demand")
+
+    x = df["timestamp"] if "timestamp" in df.columns else np.arange(len(df))
+
+    ax.plot(x, df[TARGET_COLUMN])
+    ax.set_title("EV Charging Energy Demand")
+    ax.set_ylabel("Energy Demand (kWh)")
     ax.set_xlabel("Time")
-    ax.set_ylabel("Energy demand (kWh)")
-    fig.tight_layout()
+
     st.pyplot(fig)
     plt.close(fig)
 
 with tab2:
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.hist(df[TARGET_COLUMN], bins=40)
-    ax.set_title("Distribution of EV Energy Demand")
-    ax.set_xlabel("Energy demand (kWh)")
-    ax.set_ylabel("Frequency")
-    fig.tight_layout()
+    ax.set_title("Energy Demand Distribution")
+    ax.set_xlabel("Energy Demand (kWh)")
+
     st.pyplot(fig)
     plt.close(fig)
 
 with tab3:
-    corr = df[FEATURE_COLUMNS + [TARGET_COLUMN]].corr(numeric_only=True)[TARGET_COLUMN]
+    corr = df[FEATURE_COLUMNS + [TARGET_COLUMN]].corr()
+
     st.dataframe(
-        corr.sort_values(ascending=False).rename("Correlation with demand").to_frame(),
-        use_container_width=True
+        corr[[TARGET_COLUMN]].sort_values(
+            by=TARGET_COLUMN,
+            ascending=False
+        )
     )
+
     fig, ax = plt.subplots(figsize=(10, 4))
-    corr.drop(TARGET_COLUMN).sort_values().plot(kind="bar", ax=ax)
-    ax.set_title("Feature Correlation with Energy Demand")
-    ax.set_ylabel("Correlation")
-    fig.tight_layout()
+    corr[TARGET_COLUMN].drop(TARGET_COLUMN).plot(
+        kind="bar",
+        ax=ax
+    )
+    ax.set_title("Feature Correlation")
+
     st.pyplot(fig)
     plt.close(fig)
 
+# ==========================================
+# 6. LSTM DATA PREPARATION
+# ==========================================
 
-# --------------------------------------------------
-# Model training
-# --------------------------------------------------
-st.subheader("3. Train LSTM + Attention model")
-st.write(
-    "The dataset is split chronologically: the first 80% is used for training "
-    "and the final 20% is used for testing. Scaling is fitted on training data only."
+st.header("3. LSTM Data Preparation")
+
+st.write("""
+LSTM uses the previous 24 hours of data to predict
+the next hour's EV charging energy demand.
+""")
+
+x_values = df[FEATURE_COLUMNS].astype("float32").values
+y_values = df[[TARGET_COLUMN]].astype("float32").values
+
+split_index = int(len(df) * 0.80)
+
+x_scaler = MinMaxScaler()
+y_scaler = MinMaxScaler()
+
+x_scaler.fit(x_values[:split_index])
+y_scaler.fit(y_values[:split_index])
+
+x_scaled = x_scaler.transform(x_values)
+y_scaled = y_scaler.transform(y_values)
+
+X_sequences = []
+y_sequences = []
+target_indices = []
+
+for i in range(LOOKBACK, len(df)):
+    X_sequences.append(x_scaled[i-LOOKBACK:i])
+    y_sequences.append(y_scaled[i, 0])
+    target_indices.append(i)
+
+X_sequences = np.array(X_sequences, dtype="float32")
+y_sequences = np.array(y_sequences, dtype="float32")
+target_indices = np.array(target_indices)
+
+train_mask = target_indices < split_index
+test_mask = target_indices >= split_index
+
+X_train = X_sequences[train_mask]
+y_train = y_sequences[train_mask]
+
+X_test = X_sequences[test_mask]
+y_test = y_sequences[test_mask]
+
+a, b, c = st.columns(3)
+
+a.metric("Training Sequences", len(X_train))
+b.metric("Testing Sequences", len(X_test))
+c.metric("Sequence Length", LOOKBACK)
+
+st.subheader("LSTM Input Data")
+
+st.write("X_train shape:", X_train.shape)
+st.write("y_train shape:", y_train.shape)
+st.write("X_test shape:", X_test.shape)
+st.write("y_test shape:", y_test.shape)
+
+with st.expander("View first 24-hour LSTM input sequence"):
+    sequence_df = pd.DataFrame(
+        X_train[0],
+        columns=FEATURE_COLUMNS
+    )
+    st.dataframe(sequence_df, use_container_width=True)
+
+with st.expander("View first training target values"):
+    st.dataframe(
+        pd.DataFrame({
+            "Scaled Target": y_train[:20]
+        })
+    )
+
+# ==========================================
+# 7. BUILD LSTM + ATTENTION MODEL
+# ==========================================
+
+st.header("4. LSTM + Attention Model")
+
+inputs = layers.Input(
+    shape=(LOOKBACK, len(FEATURE_COLUMNS))
 )
 
-if st.button("Train model", type="primary", use_container_width=True):
-    with st.spinner("Preparing sequences and training the LSTM + Attention model..."):
-        tf.keras.backend.clear_session()
-        np.random.seed(42)
-        tf.random.set_seed(42)
+x = layers.LSTM(
+    64,
+    return_sequences=True
+)(inputs)
 
-        x_values = df[FEATURE_COLUMNS].astype("float32").to_numpy()
-        y_values = df[[TARGET_COLUMN]].astype("float32").to_numpy()
+x = layers.Dropout(0.2)(x)
 
-        split_index = int(len(df) * 0.80)
-        x_scaler = MinMaxScaler()
-        y_scaler = MinMaxScaler()
+attention = layers.Attention()([x, x])
 
-        x_scaler.fit(x_values[:split_index])
-        y_scaler.fit(y_values[:split_index])
+x = layers.GlobalAveragePooling1D()(attention)
 
-        x_scaled = x_scaler.transform(x_values)
-        y_scaled = y_scaler.transform(y_values)
+x = layers.Dense(
+    32,
+    activation="relu"
+)(x)
 
-        X_sequences, y_sequences, target_indices = [], [], []
-        for i in range(LOOKBACK, len(df)):
-            X_sequences.append(x_scaled[i - LOOKBACK:i, :])
-            y_sequences.append(y_scaled[i, 0])
-            target_indices.append(i)
+x = layers.Dropout(0.2)(x)
 
-        X_sequences = np.asarray(X_sequences, dtype="float32")
-        y_sequences = np.asarray(y_sequences, dtype="float32")
-        target_indices = np.asarray(target_indices)
+outputs = layers.Dense(1)(x)
 
-        train_mask = target_indices < split_index
-        test_mask = target_indices >= split_index
+model = models.Model(inputs, outputs)
 
-        X_train, y_train = X_sequences[train_mask], y_sequences[train_mask]
-        X_test, y_test = X_sequences[test_mask], y_sequences[test_mask]
+model.compile(
+    optimizer="adam",
+    loss="mse",
+    metrics=["mae"]
+)
 
-        inputs = layers.Input(shape=(LOOKBACK, len(FEATURE_COLUMNS)))
-        x = layers.LSTM(64, return_sequences=True)(inputs)
-        x = layers.Dropout(0.2)(x)
-        attention = layers.Attention()([x, x])
-        x = layers.GlobalAveragePooling1D()(attention)
-        x = layers.Dense(32, activation="relu")(x)
-        x = layers.Dropout(0.2)(x)
-        outputs = layers.Dense(1)(x)
+st.subheader("Model Architecture")
 
-        model = models.Model(inputs, outputs)
-        model.compile(optimizer="adam", loss="mse", metrics=["mae"])
+model_summary = []
+model.summary(print_fn=lambda line: model_summary.append(line))
 
-        early_stopping = tf.keras.callbacks.EarlyStopping(
-            monitor="val_loss",
-            patience=5,
-            restore_best_weights=True
-        )
+st.code("\n".join(model_summary))
+
+# ==========================================
+# 8. MODEL TRAINING
+# ==========================================
+
+st.header("5. Train LSTM Model")
+
+epochs = st.sidebar.slider(
+    "Training Epochs",
+    5, 100, 30, 5
+)
+
+batch_size = st.sidebar.selectbox(
+    "Batch Size",
+    [16, 32, 64],
+    index=1
+)
+
+if st.button("🚀 Train LSTM Model", type="primary"):
+
+    tf.keras.backend.clear_session()
+    np.random.seed(42)
+    tf.random.set_seed(42)
+
+    # Rebuild model after clearing session
+    inputs = layers.Input(
+        shape=(LOOKBACK, len(FEATURE_COLUMNS))
+    )
+
+    x = layers.LSTM(64, return_sequences=True)(inputs)
+    x = layers.Dropout(0.2)(x)
+    attention = layers.Attention()([x, x])
+    x = layers.GlobalAveragePooling1D()(attention)
+    x = layers.Dense(32, activation="relu")(x)
+    x = layers.Dropout(0.2)(x)
+    outputs = layers.Dense(1)(x)
+
+    model = models.Model(inputs, outputs)
+
+    model.compile(
+        optimizer="adam",
+        loss="mse",
+        metrics=["mae"]
+    )
+
+    early_stopping = tf.keras.callbacks.EarlyStopping(
+        monitor="val_loss",
+        patience=5,
+        restore_best_weights=True
+    )
+
+    with st.spinner("Training LSTM + Attention..."):
 
         history = model.fit(
             X_train,
@@ -250,114 +339,157 @@ if st.button("Train model", type="primary", use_container_width=True):
             verbose=0
         )
 
-        predicted_scaled = model.predict(X_test, verbose=0)
-        y_test_actual = y_scaler.inverse_transform(y_test.reshape(-1, 1)).ravel()
-        predicted_actual = y_scaler.inverse_transform(predicted_scaled).ravel()
+        predicted_scaled = model.predict(
+            X_test,
+            verbose=0
+        )
 
-        mae = mean_absolute_error(y_test_actual, predicted_actual)
-        rmse = np.sqrt(mean_squared_error(y_test_actual, predicted_actual))
-        r2 = r2_score(y_test_actual, predicted_actual)
+        actual = y_scaler.inverse_transform(
+            y_test.reshape(-1, 1)
+        ).ravel()
 
-        next_input = x_scaled[-LOOKBACK:, :].reshape(1, LOOKBACK, len(FEATURE_COLUMNS))
-        next_scaled = model.predict(next_input, verbose=0)
-        next_demand = float(y_scaler.inverse_transform(next_scaled)[0, 0])
+        predicted = y_scaler.inverse_transform(
+            predicted_scaled
+        ).ravel()
 
-        # Store fitted artifacts so the app can display results after reruns.
-        st.session_state["ev_model"] = model
-        st.session_state["ev_history"] = history.history
-        st.session_state["ev_metrics"] = {"MAE": mae, "RMSE": rmse, "R2": r2}
-        st.session_state["ev_actual"] = y_test_actual
-        st.session_state["ev_predicted"] = predicted_actual
-        st.session_state["ev_next_demand"] = next_demand
-        st.session_state["ev_x_scaler"] = x_scaler
-        st.session_state["ev_y_scaler"] = y_scaler
-        st.session_state["ev_feature_columns"] = FEATURE_COLUMNS
-        st.session_state["ev_x_scaled"] = x_scaled
+        mae = mean_absolute_error(actual, predicted)
 
-    st.success("Model training completed!")
+        rmse = np.sqrt(
+            mean_squared_error(actual, predicted)
+        )
 
+        r2 = r2_score(actual, predicted)
 
-# --------------------------------------------------
-# Display training results
-# --------------------------------------------------
-if "ev_model" in st.session_state:
-    st.subheader("4. Model performance")
-    metrics = st.session_state["ev_metrics"]
+        next_input = x_scaled[-LOOKBACK:].reshape(
+            1, LOOKBACK, len(FEATURE_COLUMNS)
+        )
+
+        next_scaled = model.predict(
+            next_input,
+            verbose=0
+        )
+
+        next_demand = y_scaler.inverse_transform(
+            next_scaled
+        )[0, 0]
+
+    st.session_state["trained"] = True
+    st.session_state["history"] = history.history
+    st.session_state["actual"] = actual
+    st.session_state["predicted"] = predicted
+    st.session_state["mae"] = mae
+    st.session_state["rmse"] = rmse
+    st.session_state["r2"] = r2
+    st.session_state["next_demand"] = next_demand
+    st.session_state["model"] = model
+
+    st.success("LSTM Model Training Completed!")
+
+# ==========================================
+# 9. MODEL RESULTS
+# ==========================================
+
+if st.session_state.get("trained", False):
+
+    st.header("6. Model Performance")
+
     c1, c2, c3 = st.columns(3)
-    c1.metric("MAE", f'{metrics["MAE"]:.2f} kWh')
-    c2.metric("RMSE", f'{metrics["RMSE"]:.2f} kWh')
-    c3.metric("R² score", f'{metrics["R2"]:.4f}')
 
-    st.subheader("5. Training and validation loss")
-    history = st.session_state["ev_history"]
-    fig, ax = plt.subplots(figsize=(9, 4))
-    ax.plot(history["loss"], label="Training loss")
-    ax.plot(history["val_loss"], label="Validation loss")
+    c1.metric("MAE", f"{st.session_state['mae']:.2f} kWh")
+    c2.metric("RMSE", f"{st.session_state['rmse']:.2f} kWh")
+    c3.metric("R² Score", f"{st.session_state['r2']:.4f}")
+
+    # Training loss
+    st.subheader("Training vs Validation Loss")
+
+    history = st.session_state["history"]
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    ax.plot(history["loss"], label="Training Loss")
+    ax.plot(history["val_loss"], label="Validation Loss")
+
     ax.set_xlabel("Epoch")
-    ax.set_ylabel("MSE loss")
-    ax.set_title("Model Loss")
+    ax.set_ylabel("MSE Loss")
     ax.legend()
-    fig.tight_layout()
+
     st.pyplot(fig)
     plt.close(fig)
 
-    st.subheader("6. Actual vs predicted demand")
-    actual = st.session_state["ev_actual"]
-    predicted = st.session_state["ev_predicted"]
-    plot_count = min(200, len(actual))
+    # Actual vs predicted
+    st.subheader("Actual vs Predicted Demand")
+
+    actual = st.session_state["actual"]
+    predicted = st.session_state["predicted"]
+
+    count = min(200, len(actual))
 
     fig, ax = plt.subplots(figsize=(12, 4))
-    ax.plot(actual[:plot_count], label="Actual demand")
-    ax.plot(predicted[:plot_count], label="Predicted demand")
-    ax.set_xlabel("Test hour")
-    ax.set_ylabel("Energy demand (kWh)")
-    ax.set_title("Actual vs Predicted EV Charging Demand")
+
+    ax.plot(actual[:count], label="Actual")
+    ax.plot(predicted[:count], label="Predicted")
+
+    ax.set_xlabel("Test Hour")
+    ax.set_ylabel("Energy Demand (kWh)")
     ax.legend()
-    fig.tight_layout()
+
     st.pyplot(fig)
     plt.close(fig)
 
-    st.subheader("7. Next-hour demand prediction")
+    # Prediction
+    st.header("7. Next Hour Prediction")
+
     st.metric(
-        "Predicted next-hour energy demand",
-        f'{st.session_state["ev_next_demand"]:.2f} kWh'
+        "Predicted Energy Demand",
+        f"{st.session_state['next_demand']:.2f} kWh"
     )
+
     st.caption(
-        "This prediction uses the last 24 rows of available feature data. "
-        "It is a demonstration forecast; future weather and traffic inputs are not independently forecast."
+        "Forecast uses the last 24 available feature rows. "
+        "It does not independently forecast future weather or traffic."
     )
 
-    results_df = pd.DataFrame({
-        "actual_energy_demand_kwh": actual,
-        "predicted_energy_demand_kwh": predicted
+    # Results table
+    st.subheader("Prediction Data")
+
+    results = pd.DataFrame({
+        "Actual Demand": actual,
+        "Predicted Demand": predicted
     })
+
+    st.dataframe(results.head(100), use_container_width=True)
+
+    csv = results.to_csv(index=False).encode("utf-8")
+
     st.download_button(
-        "Download prediction results CSV",
-        data=results_df.to_csv(index=False).encode("utf-8"),
-        file_name="ev_charging_prediction_results.csv",
-        mime="text/csv"
+        "Download Prediction Results",
+        csv,
+        "ev_prediction_results.csv",
+        "text/csv"
     )
 
-    # Save model to a temporary file to create a downloadable Keras model.
-    model = st.session_state["ev_model"]
-    with tempfile.NamedTemporaryFile(suffix=".keras", delete=False) as tmp:
-        model_path = tmp.name
-    try:
-        model.save(model_path)
-        with open(model_path, "rb") as model_file:
-            model_bytes = model_file.read()
-        st.download_button(
-            "Download trained model (.keras)",
-            data=model_bytes,
-            file_name="ev_charging_lstm_attention.keras",
-            mime="application/octet-stream"
-        )
-    finally:
-        if os.path.exists(model_path):
-            os.remove(model_path)
+    # Save model
+    model_bytes = None
+
+    import io
+
+    model_buffer = io.BytesIO()
+
+    st.session_state["model"].save(
+        "ev_charging_lstm_attention.keras"
+    )
+
+    with open("ev_charging_lstm_attention.keras", "rb") as f:
+        model_bytes = f.read()
+
+    st.download_button(
+        "Download Trained LSTM Model",
+        model_bytes,
+        "ev_charging_lstm_attention.keras"
+    )
 
 st.divider()
+
 st.caption(
-    "Note: The provided practice dataset is synthetic. Model scores are for learning "
-    "and do not establish real-world EV charging performance."
+    "EV Charging Demand Prediction | LSTM + Attention | Deep Learning"
 )
