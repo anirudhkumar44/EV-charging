@@ -1,8 +1,6 @@
 numpy
 pandas
 streamlit
-matplotlib.pyplot
-sklearn.preprocessing
-sklearn.metrics
-tensorflow
+matplotlib
+scikit-learn
 tensorflow
