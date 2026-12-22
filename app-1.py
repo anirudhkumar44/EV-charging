@@ -31,7 +31,7 @@ GITHUB_CSV_URL = "PASTE_YOUR_GITHUB_RAW_CSV_URL_HERE"
 
 @st.cache_data
 def load_dataset():
-    return pd.read_csv(GITHUB_CSV_URL)
+    return pd.read_csv(https://github.com/anirudhkumar44/EV-charging/blob/main/ev_charging_demand_prediction_dataset.csv)
 
 try:
     df = load_dataset()
