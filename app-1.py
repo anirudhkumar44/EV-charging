@@ -27,11 +27,11 @@ st.caption("Deep Learning | LSTM + Attention Model")
 # ==========================================
 
 # Replace this with your actual GitHub RAW CSV URL
-GITHUB_CSV_URL = "PASTE_YOUR_GITHUB_RAW_CSV_URL_HERE"
+GITHUB_CSV_URL = "https://github.com/anirudhkumar44/EV-charging/blob/main/ev_charging_demand_prediction_dataset.csv"
 
 @st.cache_data
 def load_dataset():
-    return pd.read_csv(https://github.com/anirudhkumar44/EV-charging/blob/main/ev_charging_demand_prediction_dataset.csv)
+    return pd.read_csv("https://github.com/anirudhkumar44/EV-charging/blob/main/ev_charging_demand_prediction_dataset.csv")
 
 try:
     df = load_dataset()
