@@ -103,26 +103,6 @@ if len(df) <= LOOKBACK + 10:
 # 4. DATASET OVERVIEW
 # ==========================================
 
-st.header("1. Dataset Overview")
-
-c1, c2, c3 = st.columns(3)
-
-c1.metric("Total Records", f"{len(df):,}")
-c2.metric("Input Features", len(FEATURE_COLUMNS))
-c3.metric("Target Variable", TARGET_COLUMN)
-
-with st.expander("View Dataset"):
-    st.dataframe(df, use_container_width=True)
-
-with st.expander("Dataset Information"):
-    info = pd.DataFrame({
-        "Column": df.columns,
-        "Data Type": df.dtypes.astype(str).values,
-        "Missing Values": df.isnull().sum().values
-    })
-
-    st.dataframe(info, use_container_width=True)
-
 # ==========================================
 # 5. EXPLORATORY DATA ANALYSIS
 # ==========================================
